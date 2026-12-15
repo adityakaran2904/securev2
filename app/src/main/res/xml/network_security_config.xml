@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- No cleartext traffic, ever. (The app also holds no INTERNET permission.) -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

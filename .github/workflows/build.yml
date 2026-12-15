@@ -1,0 +1,67 @@
+name: Build SecureCall APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Android SDK is preinstalled on ubuntu runners; just accept licenses and add what we need.
+      - name: Prepare Android SDK
+        run: |
+          set -e
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -e
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$KS"
+            PASS="$KS_PASS"; ALIAS="$KS_ALIAS"
+            echo "Using your signing key from repository secrets."
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret found. Generating a ONE-TIME key. Each build will be signed differently, so you could not update an installed Device Owner build in place. See README to add a permanent key."
+            PASS="$(openssl rand -hex 16)"; ALIAS="securecall"
+            keytool -genkeypair -v -keystore "$KS" -storetype PKCS12 -alias "$ALIAS" \
+              -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=SecureCall"
+          fi
+          echo "KEYSTORE_PATH=$KS"      >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$ALIAS"        >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$PASS"      >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: APK checksum
+        run: sha256sum app/build/outputs/apk/release/*.apk | tee app/build/outputs/apk/release/SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SecureCall-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/SHA256.txt
